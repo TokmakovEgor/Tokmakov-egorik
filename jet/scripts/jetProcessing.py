@@ -1,88 +1,208 @@
-"""Запуск из корня репозитория: python3 jet/scripts/jetProcessing.py
-Зависимости: numpy, matplotlib, scipy.
-"""
+"""Шесть графиков затопленной струи. Все измерения встроены в файл."""
 from pathlib import Path
-import csv
 import numpy as np
 import matplotlib
+
+# Agg позволяет сохранять графики в файлы при запуске из терминала без окна Matplotlib.
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.optimize import least_squares
 from matplotlib.ticker import ScalarFormatter
 from scipy.integrate import trapezoid
 
-root = Path(__file__).resolve().parents[1]
-data, plots, tables = [root / p for p in ('data', 'plots', 'tables')]
-plots.mkdir(exist_ok=True)
-tables.mkdir(exist_ok=True)
+# Сохраняем графики на рабочем столе
+plots = Path.home() / "Desktop" / "Графики струи"
+plots.mkdir(parents=True, exist_ok=True)
+
+# Плотность воздуха в кг/м³ считаем постоянной для всех пяти сечений.
 rho = 1.2
-motor_steps, travel_mm = np.loadtxt(data / 'calibration' / 'motor.txt').T
+motor_steps = np.array([100, 300, 400])
+travel_mm = np.array([3.5, 11., 15.])
+
+# 1)  Калибровка перемещения. Для n шагов модель имеет вид r = a·n.
+# При n = 0 перемещение равно нулю. Минимизируем сумму (rᵢ − a·nᵢ)².
+# Из условия нулевой производной получаем a = Σ(nᵢ·rᵢ) / Σ(nᵢ²), мм/шаг.
 mm_per_step = np.dot(motor_steps, travel_mm) / np.dot(motor_steps, motor_steps)
-axis_mm = 0.0  # Scan starts on axis (confirmed)
+axis_mm = 0.0  # Начало прохода на оси сопла
+
+# z — расстояние вдоль струи от среза сопла, r — расстояние поперёк струи от оси.
+# указаны только измеренные z в миллиметрах.
 sections = [0,20,40,60,80]
 colors = ['#1555a4','#b95312','#13816c','#8551a3','#424649']
 plt.rcParams.update({'font.size':11, 'axes.spines.top':False, 'axes.spines.right':False,
                      'axes.titlelocation':'left', 'axes.titleweight':'bold', 'pdf.fonttype':42})
 
-def write_table(name, columns, rows):
-    with (tables/name).open('w',newline='',encoding='utf-8-sig') as file:
-        writer=csv.writer(file, lineterminator='\n')
-        writer.writerow(columns)
-        writer.writerows(rows)
-
+# 2) Общий размер и оформление осей для всех шести рисунков.
 def figure(title,xlabel,ylabel):
     fig,ax=plt.subplots(figsize=(8,5.1),layout='constrained')
     ax.set(title=title,xlabel=xlabel,ylabel=ylabel)
     ax.grid(alpha=.22)
     return fig,ax
 
+# PNG нужен для вставки в отчёт, PDF сохраняет векторные линии при масштабировании.
 def save(fig,name):
     fig.savefig(plots/(name+'.png'),dpi=180)
     fig.savefig(plots/(name+'.pdf'))
     plt.close(fig)
 
+# 3) Данные
+measurements = {
+    "test_0mm1.txt": [
+        210098.5, 210084.0, 210065.5, 210088.0, 210068.0, 210092.0, 210063.0, 210110.0,
+        210073.5, 210090.5, 210096.5, 210105.0, 210099.0, 210087.5, 210077.5, 210114.5,
+        210090.0, 210073.5, 210083.5, 210102.5, 210078.5, 210115.0, 210066.5, 210099.5,
+        210090.5, 210129.0, 210090.5, 210095.0, 210088.0, 210120.0, 210074.0, 210037.0,
+        210099.0, 210107.5, 210078.5, 210091.0, 210085.5, 210093.0, 210119.5, 210123.5,
+        210152.0, 210125.5, 210070.5, 210088.5, 210113.0, 210108.0, 210147.0, 210091.0,
+        210091.0, 210085.5
+    ],
+    "test_0mm11.txt": [
+        209626.0, 209681.5, 209700.5, 209668.0, 209674.5, 209680.5, 209702.0, 209676.0,
+        209646.0, 209675.0, 209638.0, 209680.5, 209682.5, 209658.5, 209677.0, 209651.5,
+        209658.5, 209667.5, 209656.5, 209613.5, 209641.0, 209635.0, 209657.0, 209632.5,
+        209612.5, 209612.0, 209605.5, 209621.0, 209649.0, 209615.0, 209615.0, 209611.5,
+        209592.5, 209612.5, 209586.0, 209581.5, 209560.0, 209595.0, 209558.0, 209535.0,
+        209553.5, 209590.5, 209539.5, 209527.0, 209522.5, 209523.0, 209523.0, 209527.0,
+        209528.0, 209509.5
+    ],
+    "test_0mm111.txt": [
+        213613.5, 213677.0, 213625.0, 213605.5, 213606.0, 213591.5, 213599.5, 213662.0,
+        213396.0, 213349.0, 213305.0, 213302.5, 213335.0, 213303.5, 213235.0, 213231.5,
+        213277.0, 213255.5, 213239.0, 213193.0, 213139.5, 213142.0, 213158.5, 213184.0,
+        213155.5, 213180.5, 213146.5, 213112.0, 213089.5, 213105.5, 213109.5, 213082.5,
+        213120.0, 212990.0, 212976.5, 212998.5, 212987.5, 213013.0, 212930.0, 212954.0,
+        212917.0, 212964.5, 212924.5, 212908.5, 212875.5, 212831.0, 212825.0, 212819.5,
+        212772.0, 212731.0
+    ],
+    "test_0mm_ходит.txt": [
+        207610.5, 207642.0, 207665.0, 207757.0, 207970.5, 208175.5, 208318.5, 208481.5,
+        208493.0, 208574.5, 208535.0, 208514.0, 208516.5, 208579.0, 208756.0, 208854.0,
+        204877.0, 199826.5, 199811.0, 199766.0, 199796.5, 199853.5, 199844.5, 199831.0,
+        199830.0, 199835.0, 199836.5, 199809.0, 199800.0, 199787.0, 199804.0, 199790.0,
+        199768.0, 199780.0, 199763.5, 199764.5, 199756.0, 199748.5, 199773.5, 199740.5,
+        199759.5, 199750.0, 199748.0, 199745.5, 199737.0, 199757.0, 199767.5, 199749.0,
+        199742.5, 199744.5
+    ],
+    "test_20mm_ходит.txt": [
+        208380.5, 208394.5, 208361.0, 208325.5, 208163.0, 208148.5, 208044.0, 207972.0,
+        207930.0, 208041.5, 207993.5, 207854.0, 207346.0, 206577.0, 205627.0, 204400.0,
+        203051.0, 202251.0, 201455.0, 201114.5, 200762.0, 200553.5, 200410.0, 200363.5,
+        200364.5, 200363.5, 200363.5, 200359.0, 200357.5, 200350.0, 200382.5, 200333.0,
+        200340.5, 200338.0, 200361.5, 200368.5, 200337.0, 200335.5, 200353.0, 200372.5,
+        200341.0, 200347.0, 200348.5, 200349.5, 200362.0, 200386.0, 200366.5, 200375.5,
+        200343.0, 200357.5
+    ],
+    "test_40mm_ходит.txt": [
+        208007.5, 208066.0, 207967.0, 207818.5, 207564.0, 207339.0, 207336.0, 207319.0,
+        207309.0, 207255.5, 207077.5, 206711.0, 206417.5, 205914.5, 205459.5, 204825.0,
+        204209.0, 203594.5, 203137.5, 202743.0, 202206.0, 201883.5, 201550.0, 201362.5,
+        201274.5, 201008.5, 200838.5, 200813.0, 200768.0, 200715.0, 200678.0, 200678.0,
+        200684.5, 200692.5, 200641.0, 200631.0, 200629.5, 200635.0, 200632.5, 200628.0,
+        200621.5, 200616.5, 200629.0, 200630.0, 200614.0, 200618.5, 200616.0, 200616.0,
+        200558.0, 200589.5
+    ],
+    "test_60mm_ходит.txt": [
+        207026.5, 207006.5, 207010.0, 206944.5, 206932.0, 206825.5, 206755.5, 206512.5,
+        206416.5, 206291.5, 206150.5, 205580.0, 205335.0, 205041.0, 204813.5, 204224.5,
+        204080.5, 203629.0, 203255.5, 202885.0, 202666.0, 202262.5, 202175.5, 201778.5,
+        201598.5, 201465.5, 201312.0, 201246.5, 201159.5, 200976.0, 200975.5, 200897.0,
+        200762.0, 200746.0, 200724.0, 200722.0, 200656.0, 200664.5, 200661.0, 200644.5,
+        200650.5, 200624.0, 200640.0, 200638.0, 200619.0, 200627.5, 200632.5, 200603.5,
+        200601.0, 200584.0
+    ],
+    "test_80mm_ходит.txt": [
+        205678.0, 205678.5, 205700.0, 205655.0, 205621.5, 205578.5, 205477.0, 205450.5,
+        205302.5, 204862.0, 204725.5, 204521.5, 204424.5, 204075.5, 203686.5, 203461.5,
+        203273.0, 202988.0, 202790.0, 202523.5, 202400.0, 202092.5, 201759.0, 201689.0,
+        201655.5, 201409.0, 201340.0, 201104.0, 201063.0, 200943.5, 200931.0, 200839.5,
+        200720.0, 200684.0, 200669.5, 200577.5, 200563.0, 200547.5, 200516.5, 200495.0,
+        200499.5, 200456.5, 200457.0, 200423.5, 200464.5, 200434.5, 200438.0, 200436.5,
+        200438.5, 200431.0
+    ],
+}
+
+
+def load_series(filename):
+    adc = np.array(measurements[filename])
+    interval = 15 if "ходит" in filename else 0
+    return np.column_stack((np.arange(len(adc)) * interval, adc))
+
+
+# 4) Калибровка давления
+
 suffixes=['1','11','111']
 ranges=np.array([[59,60],[89,100],[115,131]])
+
 pressure=ranges.mean(axis=1)
 cal=[]
 for suffix in suffixes:
-    a=np.loadtxt(data / 'calibration' / f'test_0mm{suffix}.txt')[:,1]
+    a=load_series(f'test_0mm{suffix}.txt')[:,1]
+
+    # Отбрасываем заведомо сбойные коды АЦП по критерию из методики.
     cal.append(a[a<500000])
+
+# mean — средние сигналы, sd — выборочные
+# стандартные отклонения отдельных отсчётов (делитель n − 1 при ddof=1)
 mean=np.array([a.mean() for a in cal])
 sd=np.array([a.std(ddof=1) for a in cal])
-k = 0.0452  # Lab manual, section 1.4, example calibration
-write_table('calibration.csv',['file','n','P_min_Pa','P_max_Pa','P_ref_Pa','mean_ADC','SD_ADC'],
-            [(f'test_0mm{s}.txt',len(a),*pr,p,m,sigma) for s,a,pr,p,m,sigma in zip(suffixes,cal,ranges,pressure,mean,sd)])
-# Пересчёт сигнала АЦП в давление, скорость и массовый расход.
-profiles=[]
-points=[]
-summary=[]
+
+# 5) Расчет профилей давления, скорости и расхода. Для каждого z строим график
+
+
+k = 0.0452  # Па/отсчёт
+profiles = []
 for z in sections:
-    step,adc=np.loadtxt(data / f'test_{z}mm_ходит.txt').T
+    step,adc=load_series(f'test_{z}mm_ходит.txt').T
+
+    # исключаем лишнее
     good=adc<500000
     step,adc=step[good],adc[good]
+
+    # перевод шагов в миллиметры
     r=step*mm_per_step-axis_mm
+
+    # оценка фона по пяти точкам на переферии
     zero=np.median(adc[-5:])
+
+    # переводим разброс фона в Па. Порог равен трём стандартным отклонениям,
+    # но не ниже 3 Па. Иначе шум на больших радиусах заметно завышает расход.
     noise=k*np.std(adc[-5:],ddof=1)
     threshold=max(3,3*noise)
+
+    # При вычитании фонового давления свободный член калибровки сокращается:
+    # (k·N + b) − (k·N₀ + b) = k·(N − N₀). В raw сохраняем и отрицательные значения.
     raw=k*(adc-zero)
-    p=np.where(raw>=threshold,raw,0)
+    p=np.where(raw>=threshold,raw,0) # в х удаляем подпроговые значения
+
+    # Трубка Пито измеряет разность полного и статического давлений
+    # Из p = ρv²/2 получаем скорость в м/с - Бернулли
     v=np.sqrt(2*p/rho)
+
+    # При осевой симметрии кольцо радиуса r имеет площадь 2πr dr.
+    # Отсюда Q = 2πρ ∫ r·v(r) dr. Достаточно одного прохода от оси до края.
+    # Интегрируем по радиусу в метрах. Для fᵢ = rᵢ·vᵢ метод трапеций суммирует
+
     radius_m = r / 1000
     q = 2 * np.pi * rho * trapezoid(radius_m * v, radius_m) * 1000  # г/с
     profiles.append((z,r,p,v,q))
-    summary.append((z,zero,threshold,p[0],p.max(),v[0],v.max(),q,q/rho))
-    points.extend(zip([z]*len(r),step,r,adc,[zero]*len(r),raw,p,v))
-write_table('profiles.csv',['z_mm','step','r_mm','ADC','baseline_ADC','p_before_threshold_Pa','p_Pa','v_m_s'],points)
-write_table('results.csv',['z_mm','baseline_ADC','threshold_Pa','p_start_Pa','p_max_Pa','v_start_m_s','v_max_m_s','Qmass_g_s','Qvol_L_s'],summary)
+
+# 6) Нерабочая калибровка
+
 fig,ax=figure('Калибровка датчика давления','Средний отсчёт АЦП','Давление манометра, Па')
 # Взвешенная аппроксимация с погрешностями по обеим осям.
 # Наклон используется для проверки калибровки. Для расхода принят k из методики.
+# Сдвиг начала координат по N уменьшает числа при подборе параметров.
+
 pivot = mean[0]
+
+# Стандартную ошибку среднего оцениваем как s/√n при независимых отсчётах.
+# При равномерном распределении давления на интервале ширины Δp берём σ = Δp/√12.
 sigma_adc = sd / np.sqrt([len(a) for a in cal])
 sigma_pressure = np.diff(ranges).ravel() / np.sqrt(12)
 
 
+# Для независимых погрешностей двух координат дисперсия отклонения от прямой
+# равна σp² + slope²·σN². np.hypot вычисляет корень из суммы квадратов.
 def residuals(parameters):
     slope, offset = parameters
     error = pressure - (slope * (mean - pivot) + offset)
@@ -90,6 +210,9 @@ def residuals(parameters):
 
 
 try:
+
+    # ODR учитывает ошибки обеих координат. Начальные значения наклона
+    # и смещения нужны только для запуска численного поиска.
     from scipy.odr import ODR, Model, RealData
 except ImportError:
     # Эквивалентная целевая функция для версий SciPy без модуля odr.
@@ -102,17 +225,31 @@ else:
 grid = np.linspace(min(mean)-250,max(mean)+250)
 ax.plot(grid,fit_params[0]*(grid-pivot)+fit_params[1],'--',color='#527490',label=f'Взвешенный МНК: k = {fit_params[0]:.5f} Па/отсчёт')
 ax.axhline(100,ls=':',color='0.45',label='Номинальная граница +100 Па')
+
+
+
+
+
+# 7) Графики 
+
+# построение графиков калибровки 
 ax.errorbar(mean,pressure,xerr=sd,yerr=(ranges[:,1]-ranges[:,0])/2,fmt='+',ms=10,capsize=4,color='#a43b25',label='Разброс АЦП (SD) и интервал манометра')
 ax.xaxis.set_major_formatter(ScalarFormatter(useOffset=False))
 ax.legend(); fig.supxlabel('В расчёте профилей: ΔP = 0,0452 (N − Nфон), Па. Коэффициент из примера методички.',fontsize=9)
 save(fig,'pressure-calibration')
+
 fig,ax=figure('Перемещение трубки Пито','Шаги двигателя','Перемещение, мм')
 ax.plot([0,420],[0,420*mm_per_step],label=f'МНК: r = {mm_per_step:.5f} n, мм')
 ax.scatter(motor_steps,travel_mm,marker='+',s=110,color='#a43b25',label='Измеренные перемещения',zorder=4)
 ax.legend()
-write_table('motor-calibration.csv',['steps','travel_mm','fit_mm'],zip(motor_steps,travel_mm,motor_steps*mm_per_step))
 save(fig,'distance-calibration')
-for field,name,title,unit in [(2,'pressure','Профили динамического давления','Давление, Па'),(3,'velocity','Профили скорости','Скорость, м/с'),(3,'velocity-outgo','Скорость и массовый расход','Скорость, м/с')]:
+
+
+# построение графиков профилей давления, скорости и расхода
+for field,name,title,unit in [(2,'pressure','Профили динамического давления','Давление, Па'),
+                              (3,'velocity','Профили скорости','Скорость, м/с'),
+                              (3,'velocity-outgo','Скорость и массовый расход','Скорость, м/с')]:
+    
     fig,ax=figure(title,'Радиус от принятой оси, мм',unit)
     for profile,color in zip(profiles,colors):
         z,r,p,v,q=profile
@@ -121,8 +258,14 @@ for field,name,title,unit in [(2,'pressure','Профили динамическ
     ax.legend(title='Сечение'); ax.set_xlim(left=0);ax.set_ylim(bottom=0)
     fig.supxlabel('Измеренная сторона струи. Первый отсчёт снят на оси сопла.',fontsize=9)
     save(fig,name)
-q=np.array(summary)[:,7]
+
+
+# МНК даёт Q(z) = slope·z + intercept, наклон выражен в г/(с·мм).
+q = np.array([profile[4] for profile in profiles])
 slope,intercept=np.polyfit(sections,q,1)
+
+# R² = 1 − сумма квадратов остатков / сумма квадратов отклонений от среднего = 0,9
+# Характеризует согласие пяти точек с прямой, а не точность калибровки.
 r2=1-np.sum((q-np.polyval([slope,intercept],sections))**2)/np.sum((q-q.mean())**2)
 fig,ax=figure('Массовый расход струи','Расстояние от среза сопла, мм','Массовый расход, г/с')
 ax.plot(sections,np.polyval([slope,intercept],sections),'--',color='0.5',label=f'МНК: Q = {intercept:.2f} + {slope:.4f} z   (R² = {r2:.2f})')
@@ -131,5 +274,3 @@ for z,qi,c in zip(sections,q,colors):
 ax.margins(x=.08,y=.19);ax.legend(loc='lower right')
 fig.supxlabel('Оценка по одной стороне при осевой симметрии и старте на оси.',fontsize=9)
 save(fig,'outgo-distance')
-print('k, slope, intercept, R²:',k,slope,intercept,r2)
-print(np.array(summary))
